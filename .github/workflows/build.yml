@@ -4,16 +4,59 @@ on:
   push:
     branches: [main]
   schedule:
-    # Weekly rebuild: latest Caddy, modules and Alpine fixes
+    # Weekly forced rebuild: latest module versions and Alpine fixes
     - cron: "0 4 * * 1"
+    # Daily check: rebuild only if caddy:2-alpine or caddy:2-builder changed
+    - cron: "0 5 * * *"
   workflow_dispatch:
+    inputs:
+      force:
+        description: "Rebuild even if the Caddy base images did not change"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
   packages: write
 
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      alpine: ${{ steps.check.outputs.alpine }}
+      builder: ${{ steps.check.outputs.builder }}
+    steps:
+      - id: check
+        env:
+          FORCE: ${{ github.event_name == 'push' || github.event.schedule == '0 4 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.force) }}
+        run: |
+          digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
+          alpine=$(digest caddy:2-alpine)
+          builder=$(digest caddy:2-builder)
+          echo "alpine=$alpine" >> "$GITHUB_OUTPUT"
+          echo "builder=$builder" >> "$GITHUB_OUTPUT"
+          # Base digests recorded as labels in the published image (empty if none yet)
+          labels=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Image}}' 2>/dev/null \
+            | jq -c 'if has("config") then .config.Labels else .["linux/amd64"].config.Labels end' || echo '{}')
+          cur_alpine=$(jq -r '.["caddy.base.alpine"] // ""' <<<"$labels")
+          cur_builder=$(jq -r '.["caddy.base.builder"] // ""' <<<"$labels")
+          echo "caddy:2-alpine  $alpine (published: ${cur_alpine:-none})"
+          echo "caddy:2-builder $builder (published: ${cur_builder:-none})"
+          if [ "$FORCE" = true ]; then
+            echo "Forced rebuild"; echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$alpine" != "$cur_alpine" ] || [ "$builder" != "$cur_builder" ]; then
+            echo "Caddy base image changed: rebuild"; echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Up to date: no rebuild"; echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build:
+    needs: check
+    if: needs.check.outputs.build == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,21 +72,27 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ env.IMAGE }}
           tags: |
             type=raw,value=latest
             type=raw,value={{date 'YYYYMMDD'}}
+          labels: |
+            caddy.base.alpine=${{ needs.check.outputs.alpine }}
+            caddy.base.builder=${{ needs.check.outputs.builder }}
 
-      # No build cache: xcaddy must fetch the latest module versions each time
+      # No build cache: xcaddy must fetch the latest module versions each time.
+      # Base images pinned to the digests checked above.
       - uses: docker/build-push-action@v6
         with:
           context: .
           platforms: linux/amd64
-          pull: true
           no-cache: true
           push: true
+          build-contexts: |
+            caddy:2-alpine=docker-image://caddy:2-alpine@${{ needs.check.outputs.alpine }}
+            caddy:2-builder=docker-image://caddy:2-builder@${{ needs.check.outputs.builder }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
 
       - name: Modules
-        run: docker run --rm ghcr.io/${{ github.repository }}:latest caddy list-modules --packages | grep -E "ovh|crowdsec|ratelimit|^Standard|^Non-standard"
+        run: docker run --rm "$IMAGE:latest" caddy list-modules | grep -E "ovh|crowdsec|appsec|rate_limit"

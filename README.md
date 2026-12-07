@@ -6,7 +6,7 @@
 - [caddy-crowdsec-bouncer](https://github.com/hslatman/caddy-crowdsec-bouncer): CrowdSec bouncer (`http`) and AppSec (`appsec`)
 - [caddy-ratelimit](https://github.com/mholt/caddy-ratelimit): rate limiting
 
-Rebuilt every Monday from `caddy:2-builder` / `caddy:2-alpine` with the latest module versions.
+Rebuilt when `caddy:2-alpine` or `caddy:2-builder` change (checked daily), and every Monday for the latest module versions.
 
 ```
 docker pull ghcr.io/c4software/caddy-ovh-crowdsec:latest
