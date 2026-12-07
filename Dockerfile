@@ -1,0 +1,15 @@
+# Caddy with modules missing from the official image:
+#   caddy-dns/ovh            wildcard certificates via the OVH DNS challenge
+#   caddy-crowdsec-bouncer   IP reputation and application firewall (AppSec)
+#   caddy-ratelimit          per-client rate limiting
+FROM caddy:2-builder AS builder
+RUN xcaddy build \
+    --with github.com/caddy-dns/ovh \
+    --with github.com/hslatman/caddy-crowdsec-bouncer/http \
+    --with github.com/hslatman/caddy-crowdsec-bouncer/appsec \
+    --with github.com/mholt/caddy-ratelimit
+
+FROM caddy:2-alpine
+# Alpine fixes not yet in the caddy image
+RUN apk upgrade --no-cache
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy
