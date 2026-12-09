@@ -2,8 +2,10 @@
 #   caddy-dns/ovh            wildcard certificates via the OVH DNS challenge
 #   caddy-crowdsec-bouncer   IP reputation and application firewall (AppSec)
 #   caddy-ratelimit          per-client rate limiting
-FROM caddy:2-builder AS builder
-RUN xcaddy build \
+# Built on the machine that builds, for the platform asked (Go cross-compiles)
+FROM --platform=$BUILDPLATFORM caddy:2-builder AS builder
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH xcaddy build \
     --with github.com/caddy-dns/ovh \
     --with github.com/hslatman/caddy-crowdsec-bouncer/http \
     --with github.com/hslatman/caddy-crowdsec-bouncer/appsec \
