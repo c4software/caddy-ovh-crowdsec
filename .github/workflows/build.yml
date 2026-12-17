@@ -6,7 +6,8 @@ on:
   schedule:
     # Weekly forced rebuild: latest module versions and Alpine fixes
     - cron: "0 4 * * 1"
-    # Daily check: rebuild only if caddy:2-alpine or caddy:2-builder changed
+    # Daily check: rebuild only if caddy:2-alpine or caddy:2-builder changed,
+    # or if a new Caddy release is out
     - cron: "0 5 * * *"
   workflow_dispatch:
     inputs:
@@ -29,14 +30,20 @@ jobs:
       build: ${{ steps.check.outputs.build }}
       alpine: ${{ steps.check.outputs.alpine }}
       builder: ${{ steps.check.outputs.builder }}
+      release: ${{ steps.check.outputs.release }}
     steps:
       - id: check
         env:
+          GH_TOKEN: ${{ github.token }}
           FORCE: ${{ github.event_name == 'push' || github.event.schedule == '0 4 * * 1' || (github.event_name == 'workflow_dispatch' && inputs.force) }}
         run: |
           digest() { docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest; }
           alpine=$(digest caddy:2-alpine)
           builder=$(digest caddy:2-builder)
+          # Latest stable Caddy release (the official images may lag behind it)
+          release=$(gh api repos/caddyserver/caddy/releases/latest --jq .tag_name)
+          [[ "$release" =~ ^v2\.[0-9]+\.[0-9]+$ ]] || { echo "::error::unexpected Caddy release: $release"; exit 1; }
+          echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "alpine=$alpine" >> "$GITHUB_OUTPUT"
           echo "builder=$builder" >> "$GITHUB_OUTPUT"
           # Base digests recorded as labels in the published image (empty if none yet)
@@ -44,12 +51,14 @@ jobs:
             | jq -c 'if has("config") then .config.Labels else .["linux/amd64"].config.Labels end' || echo '{}')
           cur_alpine=$(jq -r '.["caddy.base.alpine"] // ""' <<<"$labels")
           cur_builder=$(jq -r '.["caddy.base.builder"] // ""' <<<"$labels")
+          cur_release=$(jq -r '.["caddy.release"] // ""' <<<"$labels")
+          echo "Caddy release   $release (published: ${cur_release:-none})"
           echo "caddy:2-alpine  $alpine (published: ${cur_alpine:-none})"
           echo "caddy:2-builder $builder (published: ${cur_builder:-none})"
           if [ "$FORCE" = true ]; then
             echo "Forced rebuild"; echo "build=true" >> "$GITHUB_OUTPUT"
-          elif [ "$alpine" != "$cur_alpine" ] || [ "$builder" != "$cur_builder" ]; then
-            echo "Caddy base image changed: rebuild"; echo "build=true" >> "$GITHUB_OUTPUT"
+          elif [ "$alpine" != "$cur_alpine" ] || [ "$builder" != "$cur_builder" ] || [ "$release" != "$cur_release" ]; then
+            echo "Caddy release or base image changed: rebuild"; echo "build=true" >> "$GITHUB_OUTPUT"
           else
             echo "Up to date: no rebuild"; echo "build=false" >> "$GITHUB_OUTPUT"
           fi
@@ -82,6 +91,7 @@ jobs:
           labels: |
             caddy.base.alpine=${{ needs.check.outputs.alpine }}
             caddy.base.builder=${{ needs.check.outputs.builder }}
+            caddy.release=${{ needs.check.outputs.release }}
 
       # No build cache: xcaddy must fetch the latest module versions each time.
       # Base images pinned to the digests checked above.
@@ -91,6 +101,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           no-cache: true
           push: true
+          build-args: CADDY_RELEASE=${{ needs.check.outputs.release }}
           build-contexts: |
             caddy:2-alpine=docker-image://caddy:2-alpine@${{ needs.check.outputs.alpine }}
             caddy:2-builder=docker-image://caddy:2-builder@${{ needs.check.outputs.builder }}

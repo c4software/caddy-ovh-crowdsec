@@ -8,7 +8,7 @@
 - [caddy-ratelimit](https://github.com/mholt/caddy-ratelimit): rate limiting
 - [caddy-l4](https://github.com/mholt/caddy-l4): TCP/UDP proxy (`layer4` global option), with the CrowdSec `layer4` matcher
 
-Rebuilt when `caddy:2-alpine` or `caddy:2-builder` change (checked daily), and every Monday for the latest module versions.
+Always built from the latest stable Caddy release. Rebuilt when a release comes out or `caddy:2-alpine` or `caddy:2-builder` change (checked daily), and every Monday for the latest module versions.
 
 ```
 docker pull ghcr.io/c4software/caddy-ovh-crowdsec:latest
